@@ -1,0 +1,53 @@
+name: Public Autoware planning smoke test
+on:
+  push:
+    paths:
+      - '.github/workflows/autoware-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Pull official CPU image and public map
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/aw-map"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://autoware-files.s3.us-west-2.amazonaws.com/maps/demos/sample-map-planning.zip \
+            -o "$RUNNER_TEMP/aw-map.zip"
+          unzip -q "$RUNNER_TEMP/aw-map.zip" -d "$RUNNER_TEMP/aw-map"
+          map="$(find "$RUNNER_TEMP/aw-map" -name lanelet2_map.osm -print -quit)"
+          test -n "$map"
+          echo "AW_MAP=$(dirname "$map")" >> "$GITHUB_ENV"
+          docker pull ghcr.io/autowarefoundation/autoware@sha256:6dfd8adb1aa6185ac38ec32648569dfe068ca23998de29a4d9d3c5d714199c26
+      - name: Verify the planner and a live map message
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --shm-size=512m \
+            --entrypoint /bin/bash -v "$AW_MAP:/sample-map:ro" \
+            ghcr.io/autowarefoundation/autoware@sha256:6dfd8adb1aa6185ac38ec32648569dfe068ca23998de29a4d9d3c5d714199c26 \
+            -c '
+              source /opt/ros/jazzy/setup.bash || exit 1
+              source /opt/autoware/setup.bash || exit 1
+              export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+              ros2 pkg prefix autoware_mission_planner_universe || exit 1
+              ros2 launch autoware_launch planning_simulator.launch.xml map_path:=/sample-map vehicle_model:=sample_vehicle sensor_model:=sample_sensor_kit rviz:=false launch_rviz_adaptors:=false >/tmp/aw-launch.log 2>&1 &
+              launch_pid=$!
+              trap "kill -INT $launch_pid 2>/dev/null || true; tail -100 /tmp/aw-launch.log" EXIT
+              for n in $(seq 1 15); do
+                kill -0 "$launch_pid" || exit 2
+                if timeout 5 ros2 topic echo /map/vector_map --once --field header --qos-durability transient_local >/tmp/map-message; then
+                  cat /tmp/map-message
+                  echo "SMOKE PASS: received a live map message"
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "SMOKE FAIL: no live map message received"
+              exit 3
+            '
