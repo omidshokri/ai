@@ -35,6 +35,7 @@ jobs:
               source /opt/ros/jazzy/setup.bash || exit 1
               source /opt/autoware/setup.bash || exit 1
               export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+              export CYCLONEDDS_URI="<CycloneDDS><Domain id=\"any\"><Internal><SocketReceiveBufferSize min=\"1MiB\" max=\"2MiB\"/></Internal></Domain></CycloneDDS>"
               ros2 pkg prefix autoware_mission_planner_universe || exit 1
               ros2 launch autoware_launch planning_simulator.launch.xml map_path:=/sample-map vehicle_model:=sample_vehicle sensor_model:=sample_sensor_kit rviz:=false launch_rviz_adaptors:=false >/tmp/aw-launch.log 2>&1 &
               launch_pid=$!
